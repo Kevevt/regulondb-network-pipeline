@@ -1,7 +1,7 @@
 """Módulo para la transformación de datos crudos (Raw) a la Capa Silver en DuckDB."""
 
 import duckdb
-from config import DB_PATH
+from config import DB_PATH, GOLD_ARISTA_PATH
 
 def crear_silver_gen_operon(con):
     """Crea la vista staging y la tabla 'silver_gen_operon' (gen -> operón).
@@ -487,6 +487,36 @@ def crear_silver_arista(con):
     print("=== Auditoría: silver_ri_gen evidencia ===")
     print(f"Filas con evidencia inesperada o nula: {raros_evidencia}")
 
+def crear_gold_arista(con):
+    """
+    Crea la tabla gold_arista que incluye: regulador, regulado, efecto y evidencia
+    """
+    con.sql("""
+        CREATE OR REPLACE TABLE gold_arista AS
+        SELECT
+            gene_coding_tf AS regulador,
+            gen_regulado AS regulado,
+            efecto,
+            evidencia
+        FROM silver_arista
+    """)
+
+def crear_arista_archivo(con):
+    """
+    Crea el archivo gold_arista.tsv
+    """
+    con.sql(rf"""
+            COPY (
+                SELECT
+                    regulador,
+                    regulado,
+                    efecto,
+                    evidencia
+                FROM gold_arista
+                ORDER BY regulador, regulado, efecto, evidencia
+            ) TO '{GOLD_ARISTA_PATH.as_posix()}' (HEADER, DELIMITER '\t');
+        """)
+
 
 def ejecutar_transformacion(con):
     """Orquesta la ejecución modular de las tablas Silver."""
@@ -495,6 +525,8 @@ def ejecutar_transformacion(con):
     crear_silver_ri(con)
     crear_silver_ri_gen(con)
     crear_silver_arista(con)
+    crear_gold_arista(con)
+    crear_arista_archivo(con)
 
 
 if __name__ == "__main__":
