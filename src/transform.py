@@ -355,6 +355,138 @@ def crear_silver_ri_gen(con):
     print(f"Interacciones RI-gen esperadas: {esperado}")
     print(f"Filas creadas en silver_ri_gen: {real}")
 
+def crear_silver_arista(con):
+    """
+    Materializa la tabla silver_arista con una fila única por par regulador-regulado y su efecto y evidencia.
+    Recibe las interacciones individuales desde silver_ri_gen. Valida que no existan pares duplicados,
+    que ri_function, ri_evidence y tfrs_evidence no tengan nulos (o vengan con valores nuevos) y que SUM(n) coincida con el total de filas de silver_ri_gen
+    """
+    # Crea la tabla silver_arista
+    con.sql("""
+    CREATE OR REPLACE TABLE silver_arista AS
+    WITH conteo_por_par AS (
+    SELECT
+        regulador_id,
+        gene_coding_tf,
+        gen_regulado,
+        COUNT(*) FILTER (WHERE CONCAT(ri_evidence, tfrs_evidence) LIKE '%|S]%') AS n_s,
+        COUNT(*) FILTER (WHERE CONCAT(ri_evidence, tfrs_evidence) LIKE '%|W]%') AS n_w,
+        COUNT(*) FILTER (WHERE CONCAT(ri_evidence, tfrs_evidence) IN ('--')) AS n_guiones,
+        COUNT(*) FILTER (WHERE ri_function = 'activator') AS n_act,
+        COUNT(*) FILTER (WHERE ri_function = 'repressor') AS n_rep,
+        COUNT(*) FILTER (WHERE ri_function = 'unknown') AS n_unk,
+        COUNT(*) AS n
+    FROM silver_ri_gen
+    GROUP BY regulador_id, gene_coding_tf, gen_regulado
+    )
+    SELECT
+        regulador_id,
+        gene_coding_tf,
+        gen_regulado,
+        n,
+        CASE
+            WHEN n_act >= 1 AND n_rep >= 1 THEN '+-'
+            WHEN n_act >= 1 THEN '+'
+            WHEN n_rep >= 1 THEN '-'
+            WHEN n_unk >= 1 THEN '?'
+        END AS efecto,
+        CASE
+            WHEN n_s > 0 THEN 'S'
+            WHEN n_w > 0 THEN 'W'
+            WHEN n_guiones > 0 THEN 'sin evidencia'
+        END AS evidencia
+    FROM conteo_por_par
+    """)
+
+    # 2.  Validación 1: filas de silver_arista = pares distintos de silver_ri_gen
+    real = con.sql("""
+        SELECT
+            COUNT(*)
+            FROM silver_arista
+    """).fetchone()[0]
+
+    esperado = con.sql("""
+        WITH pares_unicos AS (
+            SELECT regulador_id, gen_regulado
+            FROM silver_ri_gen
+            GROUP BY regulador_id, gen_regulado
+        )
+        SELECT COUNT(*)
+        FROM pares_unicos
+    """).fetchone()[0]
+
+    if esperado != real:
+        raise ValueError(
+            f"Falla de pares unicos en silver_arista: "
+            f"{real} filas materializadas != {esperado} pares unicos en silver_ri_gen."
+        )
+    print("=== Auditoría: silver_arista (pares únicos) ===")
+    print(f"Pares únicos esperados: {esperado}")
+    print(f"Filas creadas en silver_arista: {real}")
+
+    # 3.  Validación 2: SUM(n) = filas de silver_ri_gen
+    real = con.sql("""
+        SELECT
+            SUM(n)
+        FROM silver_arista
+    """).fetchone()[0]
+
+    esperado = con.sql("""
+        SELECT
+            COUNT(*)
+        FROM silver_ri_gen
+    """).fetchone()[0]
+
+    if esperado != real:
+        raise ValueError(
+            f"Falla de conteo de interacciones en silver_arista: "
+            f"SUM(n) ({real}) != {esperado} filas en silver_ri_gen."
+        )
+    print("=== Auditoría: silver_arista (total interacciones) ===")
+    print(f"Interacciones esperadas (silver_ri_gen): {esperado}")
+    print(f"Suma de n en silver_arista: {real}")
+
+    # 4.  Validación 3: 0 filas con ri_function fuera de catálogo o nulo
+    raros_funcion = con.sql("""
+        SELECT
+            COUNT(*)
+        FROM silver_ri_gen
+        WHERE ri_function NOT IN ('activator', 'repressor', 'unknown')
+           OR ri_function IS NULL
+    """).fetchone()[0]
+
+    if raros_funcion > 0:
+        raise ValueError(
+            f"Falla de dominio en silver_ri_gen: "
+            f"se encontraron {raros_funcion} filas con ri_function inesperado o nulo."
+        )
+
+    print("=== Auditoría: silver_ri_gen en ri_function ===")
+    print(f"Filas con ri_function inesperado o nulo: {raros_funcion}")
+
+    # 5.  Validación 4: 0 filas con evidencia fuera de catálogo o nula
+    raros_evidencia = con.sql("""
+        SELECT
+            COUNT(*)
+        FROM silver_ri_gen
+        WHERE NOT (
+            CONCAT(ri_evidence, tfrs_evidence) LIKE '%|S]%'
+            OR CONCAT(ri_evidence, tfrs_evidence) LIKE '%|W]%'
+            OR CONCAT(ri_evidence, tfrs_evidence) = '--'
+        )
+           OR ri_evidence IS NULL
+           OR tfrs_evidence IS NULL
+    """).fetchone()[0]
+
+    if raros_evidencia > 0:
+        raise ValueError(
+            f"Falla de dominio en silver_ri_gen: "
+            f"se encontraron {raros_evidencia} filas con evidencia inesperada o nula."
+        )
+
+    print("=== Auditoría: silver_ri_gen evidencia ===")
+    print(f"Filas con evidencia inesperada o nula: {raros_evidencia}")
+
 
 def ejecutar_transformacion(con):
     """Orquesta la ejecución modular de las tablas Silver."""
@@ -362,6 +494,7 @@ def ejecutar_transformacion(con):
     crear_silver_reguladores_lookup(con)
     crear_silver_ri(con)
     crear_silver_ri_gen(con)
+    crear_silver_arista(con)
 
 
 if __name__ == "__main__":
