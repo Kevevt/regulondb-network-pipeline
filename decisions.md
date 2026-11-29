@@ -60,13 +60,22 @@
 **Validación:** `COUNT(*)` de filas en `silver_ri_gen` = `SUM(o.num_genes)`, `num_genes` es el número total de genes por cada operón o `raise ValueError`, donde de 5,271 RIs válidas se obtienen 13,272 filas RI-gen, en dos corridas.
 
 ## 005 · 2026-11-27 · transform.py
-**Estado:** Propuesta
+**Estado:** Aceptada (2026-11-29)
 
 **Contexto:** Al armar las aristas, varias RIs caen en el mismo par regulador–regulado (13,272 filas → 7,154 pares), y en cada RI el regulador puede venir con su nombre oficial, con un sinónimo o como un complejo proteico (13 complejos). Como un mismo par junta varias filas, hay que observar el tipo de regulación de cada fila y ver si se combinan (490 pares traen activación y represión a la vez), y el tipo de evidencia de cada fila, para decidir cómo se resumen en un solo valor.
 
 **Decisión:**
+
 1. Regulador: se identifica por `regulador_id`, porque en algunas RIs viene escrito como sinónimo; se muestra con el gen que lo codifica (`gene_coding_tf`). Los 13 complejos se resuelven en su propio paso.
-2. Efecto por par: `+` si solo hay activación, `-` si solo hay represión, `+-` si hay ambas y `?` si solo hay unknown. Se combina en `+-` como en el script viejo, pero unknown se mapea aparte para corregir su error (convertía unknown en represión).
-3. Evidencia por par: S si alguna fila del par trae S en `ri_evidence` o en `tfrs_evidence`; si ninguna trae S pero alguna trae W, W; si todas traen `-` en ambas columnas, "sin evidencia". Cualquier otro formato detiene la corrida. Es la regla del script viejo y la que documenta Abasy Atlas (2016).
+
+2. Efecto por par: `+` si hay activación y no represión, `-` si hay represión y no activación, `+-` si hay ambas, y `?` si solo hay unknown. Si un par trae activación o represión junto con unknown, se queda el efecto conocido, porque unknown no aporta información. Se combina en `+-` como en el script viejo, pero unknown se mapea aparte para corregir su error (convertía unknown en represión). Si `ri_function` trae un valor que no está en la regla, o viene nulo, la corrida se detiene.
+
+3. Evidencia por par: S si alguna fila del par trae S en `ri_evidence` o en `tfrs_evidence`; si ninguna trae S pero alguna trae W, W; si todas traen `-` en ambas columnas, "sin evidencia". Es la regla del script viejo. La corrida se detiene si una fila no trae S, W ni `-`; una fila que mezcla otra letra (como C) con S o W pasa y cuenta por su S o W.
 
 **Alternativa:** Copiar el `else` del script viejo (todo lo que no es activador se vuelve `-`): la columna de efecto saldría igual que la vieja y no habría diferencias que explicar en la reconciliación. Descartada: etiqueta los unknown como represión; según la revisión del código viejo, deja 30 aristas con el efecto mal (16 `-` que deberían ser `?` y 14 `+-` falsos).
+
+**Gano:** Las RIs que traen al regulador escrito con un sinónimo se juntan con él por `regulador_id`, en vez de quedar como reguladores distintos. Cada par queda con un solo efecto aunque junte varias RIs, también cuando trae activación y represión (`+-`). Y, según la revisión del código viejo, las 30 aristas en las que el script viejo convertía unknown en represión ahora salen con su efecto correcto.
+
+**Pierdo:** (1) Esas 30 aristas salen distintas a la salida vieja (16 `?` donde decía `-` y 14 `+` donde decía `+-`) y hay que explicarlas en la reconciliación. (2) La evidencia C de RegulonDB (confirmada, más fuerte que S) no se registra: una fila que mezcla C con S o W cuenta por su S o W, y una fila solo con C detiene la corrida. Según recuerdo del lab, C debería contar como S; sin fuente escrita, se decide al correr la 14.5.0.
+
+**Validación:** `COUNT(*)` de `silver_arista` = pares distintos `(regulador_id, gen_regulado)` de `silver_ri_gen`; 0 filas con `ri_function` fuera de activator, repressor y unknown, o nulo; 0 filas con evidencia que no trae S, W ni `--`, o nula; si no, `raise ValueError`. En `gold_arista`, mismas filas que `silver_arista` y cada par `(regulador, regulado)` una sola vez por nombre. Corrida A: 13,272 filas RI-gen → 7,154 aristas. Efecto: `+` 3,236, `-` 3,412, `+-` 490, `?` 16. Evidencia: S 3,011, W 4,138, sin evidencia 5. `gold_arista`: 7,154 filas = 7,154 pares por nombre. `SUM(n)` = 13,272 = filas de `silver_ri_gen` queda como guarda: con este SQL no puede fallar, pero detectaría filas perdidas si el cálculo llevara un filtro o un JOIN. Dos corridas con los mismos conteos.
