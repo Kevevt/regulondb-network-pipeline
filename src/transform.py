@@ -489,7 +489,9 @@ def crear_silver_arista(con):
 
 def crear_gold_arista(con):
     """
-    Crea la tabla gold_arista que incluye: regulador, regulado, efecto y evidencia
+    Crea la tabla gold_arista que incluye: regulador, regulado, efecto y evidencia.
+    Recibe las aristas desde silver_arista. Valida que ningún par regulador-regulado se repita y 
+    que tenga las mismas filas que silver_arista
     """
     con.sql("""
         CREATE OR REPLACE TABLE gold_arista AS
@@ -500,6 +502,46 @@ def crear_gold_arista(con):
             evidencia
         FROM silver_arista
     """)
+
+    # Validación: filas de gold_arista = filas de silver_arista y pares distintos (regulador, regulado)
+    filas_silver = con.sql("""
+        SELECT
+            COUNT(*)
+        FROM silver_arista
+    """).fetchone()[0]
+
+    total_filas = con.sql("""
+        SELECT
+            COUNT(*)
+        FROM gold_arista
+    """).fetchone()[0]
+
+    pares_distintos = con.sql("""
+        WITH pares AS (
+            SELECT regulador, regulado
+            FROM gold_arista
+            GROUP BY regulador, regulado
+        )
+        SELECT COUNT(*)
+        FROM pares
+    """).fetchone()[0]
+
+    if total_filas != filas_silver:
+        raise ValueError(
+            f"Falla de conteo en gold_arista: "
+            f"{total_filas} filas != {filas_silver} filas en silver_arista."
+        )
+
+    if total_filas != pares_distintos:
+        raise ValueError(
+            f"Falla de unicidad en gold_arista: "
+            f"{total_filas} filas totales != {pares_distintos} pares distintos (regulador, regulado)."
+        )
+
+    print("=== Auditoría: gold_arista ===")
+    print(f"Filas esperadas (silver_arista): {filas_silver}")
+    print(f"Filas creadas en gold_arista: {total_filas}")
+    print(f"Pares distintos (regulador, regulado): {pares_distintos}")
 
 def crear_arista_archivo(con):
     """
