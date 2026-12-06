@@ -79,3 +79,24 @@
 **Pierdo:** (1) Esas 30 aristas salen distintas a la salida vieja (16 `?` donde decía `-` y 14 `+` donde decía `+-`) y hay que explicarlas en la reconciliación. (2) La evidencia C de RegulonDB (confirmada, más fuerte que S) no se registra: una fila que mezcla C con S o W cuenta por su S o W, y una fila solo con C detiene la corrida. Según recuerdo del lab, C debería contar como S; sin fuente escrita, se decide al correr la 14.5.0.
 
 **Validación:** `COUNT(*)` de `silver_arista` = pares distintos `(regulador_id, gen_regulado)` de `silver_ri_gen`; 0 filas con `ri_function` fuera de activator, repressor y unknown, o nulo; 0 filas con evidencia que no trae S, W ni `--`, o nula; si no, `raise ValueError`. En `gold_arista`, mismas filas que `silver_arista` y cada par `(regulador, regulado)` una sola vez por nombre. Corrida A: 13,272 filas RI-gen → 7,154 aristas. Efecto: `+` 3,236, `-` 3,412, `+-` 490, `?` 16. Evidencia: S 3,011, W 4,138, sin evidencia 5. `gold_arista`: 7,154 filas = 7,154 pares por nombre. `SUM(n)` = 13,272 = filas de `silver_ri_gen` queda como guarda: con este SQL no puede fallar, pero detectaría filas perdidas si el cálculo llevara un filtro o un JOIN. Dos corridas con los mismos conteos.
+
+## 006 · 2026-12-06 · transform.py
+
+**Estado:** Propuesta
+
+**Contexto:** 13 reguladores son complejos proteicos (p. ej., IHF). En `gold_arista` vienen nombrados con los genes de sus subunidades (p. ej., `ihfA;ihfB`) y son regulador en 404 aristas. Al separarlos salen 26 filas (complejo, gen), y un gen puede estar en varios complejos: rcsB está en 3.
+La salida vieja (línea base) los nombra como complejo (IHF) y trae 26 aristas más: de los genes de las subunidades al complejo, con efecto `+` y evidencia S. Esas 26 aristas, con su efecto y evidencia, no existen en `gold_arista`; por eso la vieja tiene 7,180 aristas de TFs y `gold_arista`, 7,154.
+
+**Decisión:**
+
+1. **Nombre del nodo.** En `gold_arista`, los 13 complejos que vienen nombrados con los genes de sus subunidades (p. ej., `ihfA;ihfB`) se renombran con el nombre que les da RegulonDB (p. ej., IHF). Un nodo debe llamarse como la proteína que regula, no como una etiqueta hecha con los nombres de sus genes. Así, las 404 aristas donde el complejo es regulador y las 26 nuevas apuntan al mismo nodo, y las 404 coinciden con la línea base (sin renombrar, saldrían 808 diferencias en la reconciliación).
+
+2. **Aristas nuevas.** Se agregan 26 aristas de los genes de las subunidades al complejo, con efecto activador (`+`), como indica Abasy 2016, "Regulatory complexes". La evidencia es S, igual que en la línea base; no hay fuente escrita que la defina (va en Pierdo).
+
+3. **Aristas que no se agregan.** No se crean aristas de complejo → su propio gen. Las que existen ya vienen de RegulonDB, dentro de las 404.
+
+**Alternativa:**
+- **A. No cambiar nada:** dejar el nombre `ihfA;ihfB` y no agregar las 26 aristas. Descartada: en la reconciliación saldrían 808 diferencias por el nombre (404 que sobran y 404 que faltan), más las 26 aristas que faltan, y el complejo quedaría sin aristas que lo conecten con los genes de sus subunidades.
+- **B. Separar el complejo en sus genes:** que cada gen que codifica una subunidad regule por su cuenta a los blancos del complejo. Descartada: las 404 aristas pasarían a 808, y es biológicamente incorrecto, porque un gen solo no hace esa regulación: la hace el complejo.
+
+**Validación (por revisar al correr):** 13 complejos antes y después de separar; 26 filas (complejo, gen) = 26 aristas nuevas, todas `+` y S; ningún regulador con `;` en `gold_arista`; `gold_arista` = 7,180 aristas (7,154 + 26), cada par `(regulador, regulado)` una sola vez.
