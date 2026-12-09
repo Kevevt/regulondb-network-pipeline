@@ -601,25 +601,60 @@ def crear_silver_complejo_subunidad(con):
 
 def crear_gold_arista(con):
     """
-    Crea la tabla gold_arista que incluye: regulador, regulado, efecto y evidencia.
-    Recibe las aristas desde silver_arista. Valida que ningún par regulador-regulado se repita y 
-    que tenga las mismas filas que silver_arista
+    Materializa la tabla gold_arista con 
+    una fila por cada par regulador-regulado.
+    Incluye: regulador, regulado, efecto y evidencia.
+    Recibe las aristas desde silver_arista y el cambio de los complejos a nombre de RegulonDB
+    vienen de silver_complejo_subunidad.
+    Agrega: una arista gen de subunidad → complejo por cada fila de silver_complejo_subunidad
+    con efecto + y evidencia S
+    
+
+    Valida que:
+    - ningún par regulador-regulado se repita,
+    - filas totales = filas de silver_arista + silver_complejo_subunidad 
+    - no haya reguladores nulos ni complejos sin renombrar (con ;)
     """
+
     con.sql("""
         CREATE OR REPLACE TABLE gold_arista AS
+        WITH agrupar_nombres AS(
         SELECT
-            gene_coding_tf AS regulador,
-            gen_regulado AS regulado,
-            efecto,
-            evidencia
-        FROM silver_arista
+            regulador_id,
+            complejo_name
+            FROM silver_complejo_subunidad
+            GROUP BY regulador_id, complejo_name
+        )
+        SELECT
+            COALESCE(ag.complejo_name, sil.gene_coding_tf) AS regulador,
+            sil.gen_regulado AS regulado,
+            sil.efecto,
+            sil.evidencia
+            FROM silver_arista sil
+            LEFT JOIN agrupar_nombres ag ON ag.regulador_id = sil.regulador_id
+     
+        UNION ALL
+
+        SELECT
+             gen_subunidad AS regulador,
+             complejo_name AS regulado,
+             '+' AS efecto,
+             'S' AS evidencia
+        FROM silver_complejo_subunidad
     """)
 
-    # Validación: filas de gold_arista = filas de silver_arista y pares distintos (regulador, regulado)
+    # Completitud y Unicidad: filas de gold_arista = filas de silver_arista + filas de silver_complejo_subunidad 
+    # y pares distintos (regulador, regulado)
     filas_silver = con.sql("""
         SELECT
             COUNT(*)
         FROM silver_arista
+    """).fetchone()[0]
+
+    filas_silver_complejo = con.sql("""
+        SELECT
+            COUNT(*)
+        FROM silver_complejo_subunidad
     """).fetchone()[0]
 
     total_filas = con.sql("""
@@ -638,10 +673,17 @@ def crear_gold_arista(con):
         FROM pares
     """).fetchone()[0]
 
-    if total_filas != filas_silver:
+    regulador_nulo, regulador_sin_renombrar = con.sql("""
+        SELECT
+            COUNT(*) FILTER (WHERE regulador IS NULL) AS reguladores_nulos,
+            COUNT(*) FILTER (WHERE regulador LIKE '%;%') AS reguladores_con_pyc
+        FROM gold_arista
+    """).fetchone()
+
+    if total_filas != filas_silver + filas_silver_complejo:
         raise ValueError(
             f"Falla de conteo en gold_arista: "
-            f"{total_filas} filas != {filas_silver} filas en silver_arista."
+            f"{total_filas} filas != {filas_silver + filas_silver_complejo} filas esperadas (silver_arista + silver_complejo_subunidad)."
         )
 
     if total_filas != pares_distintos:
@@ -650,10 +692,19 @@ def crear_gold_arista(con):
             f"{total_filas} filas totales != {pares_distintos} pares distintos (regulador, regulado)."
         )
 
+    # Validez: sin reguladores nulos ni complejos sin renombrar (con ';')
+    if regulador_nulo != 0 or regulador_sin_renombrar != 0:
+        raise ValueError(
+            f"Falla de validez en gold_arista: "
+            f"{regulador_nulo} reguladores nulos, "
+            f"{regulador_sin_renombrar} complejos sin renombrar (con ';')."
+        )  
+
     print("=== Auditoría: gold_arista ===")
-    print(f"Filas esperadas (silver_arista): {filas_silver}")
+    print(f"Filas esperadas (silver_arista + silver_complejo_subunidad): {filas_silver + filas_silver_complejo}")
     print(f"Filas creadas en gold_arista: {total_filas}")
     print(f"Pares distintos (regulador, regulado): {pares_distintos}")
+    print(f"Reguladores nulos: {regulador_nulo} | Complejos sin renombrar: {regulador_sin_renombrar}")
 
 def crear_arista_archivo(con):
     """
