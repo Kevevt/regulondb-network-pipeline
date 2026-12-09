@@ -487,6 +487,118 @@ def crear_silver_arista(con):
     print("=== Auditoría: silver_ri_gen evidencia ===")
     print(f"Filas con evidencia inesperada o nula: {raros_evidencia}")
 
+def crear_silver_complejo_subunidad(con):
+    """
+    Materializa la tabla silver_complejo_subunidad con 
+    una fila por cada gen de subunidad de cada complejo.
+
+    Incluye: regulador_id, complejo_name, gene_coding_tf y gen_subunidad.
+    Los complejos (p. ej., rcsB;rcsA) se toman de la columna gene_coding_tf
+    de silver_arista; gen_subunidad sale de partir gene_coding_tf por ';' y
+    complejo_name se enriquece con silver_reguladores_lookup.
+
+    Valida que:
+    - los complejos de silver_arista = nombres distintos en la tabla,
+    - filas totales = pares distintos (regulador_id, gen_subunidad),
+    - no haya nombres de complejo nulos ni genes mal formados.
+    """
+
+    # Crea la tabla silver_complejo_subunidad
+    con.sql("""
+    CREATE OR REPLACE TABLE silver_complejo_subunidad AS
+        WITH agrupa_complejos AS (
+        SELECT
+        regulador_id,
+        gene_coding_tf
+        FROM silver_arista
+        WHERE gene_coding_tf LIKE '%;%'
+        GROUP BY regulador_id, gene_coding_tf 
+        )
+        SELECT
+        ac.regulador_id,
+        re.regulador_name AS complejo_name,
+        ac.gene_coding_tf,
+        UNNEST(string_split(ac.gene_coding_tf, ';')) AS gen_subunidad
+        FROM agrupa_complejos ac
+        LEFT JOIN silver_reguladores_lookup re ON ac.regulador_id = re.regulador_id AND re.prioridad = 1
+    """)
+
+    # Calcula métricas de auditoría para validar la tabla
+    esperado_complejos = con.sql("""
+            WITH complejos AS (SELECT
+            regulador_id
+            FROM silver_arista
+            WHERE gene_coding_tf LIKE '%;%'
+            GROUP BY regulador_id)
+            SELECT
+            COUNT(*)
+            FROM complejos
+                """).fetchone()[0]
+
+    real_complejos = con.sql("""
+            SELECT
+                COUNT(DISTINCT complejo_name)
+            FROM silver_complejo_subunidad
+                """).fetchone()[0]
+    
+    pares_distintos = con.sql("""
+            WITH pares_distintos AS (
+                SELECT
+                regulador_id,
+                gen_subunidad
+                FROM silver_complejo_subunidad
+                GROUP BY regulador_id, gen_subunidad
+                )
+            SELECT
+                COUNT(*)
+            FROM pares_distintos
+                """).fetchone()[0]
+
+    real_filas = con.sql("""
+      SELECT
+        COUNT(*)
+        FROM silver_complejo_subunidad 
+    """).fetchone()[0]
+
+    raro_complejo, raro_genes = con.sql("""
+            SELECT
+            COUNT(*) FILTER (WHERE complejo_name IS NULL) AS nombres_nulos,
+            COUNT(*) FILTER (
+                WHERE gen_subunidad IS NULL
+                   OR gen_subunidad = ''
+                   OR gen_subunidad != TRIM(gen_subunidad)
+        ) AS genes_raros
+        FROM silver_complejo_subunidad
+    """).fetchone()
+
+    # Completitud: que no se pierdan complejos respecto a silver_arista
+    if esperado_complejos != real_complejos:
+        raise ValueError(
+            f"Falla de completitud en silver_complejo_subunidad: "
+            f"{esperado_complejos} complejos de silver_arista != {real_complejos} nombres distintos en silver_complejo_subunidad."
+        )
+
+    # Unicidad: sin pares (regulador_id, gen_subunidad) duplicados
+    if real_filas != pares_distintos:
+        raise ValueError(
+            f"Falla de unicidad en silver_complejo_subunidad: "
+            f"{real_filas} filas totales != {pares_distintos} pares distintos (regulador_id, gen_subunidad)."
+        )
+
+    # Validez: sin nombres de complejo nulos ni genes mal formados
+    if raro_complejo != 0 or raro_genes != 0:
+        raise ValueError(
+            f"Falla de validez en silver_complejo_subunidad: "
+            f"{raro_complejo} nombres nulos, {raro_genes} mal formados."
+        )
+
+    print("=== Auditoría: silver_complejo_subunidad ===")
+    print(f"Complejos esperados (silver_arista): {esperado_complejos}")
+    print(f"Complejos distintos en tabla: {real_complejos}")
+    print(f"Filas creadas (subunidades): {real_filas}")
+    print(f"Pares distintos (regulador_id, gen_subunidad): {pares_distintos}")
+    print(f"Nombres nulos: {raro_complejo} | Genes mal formados: {raro_genes}")
+
 def crear_gold_arista(con):
     """
     Crea la tabla gold_arista que incluye: regulador, regulado, efecto y evidencia.
@@ -567,6 +679,7 @@ def ejecutar_transformacion(con):
     crear_silver_ri(con)
     crear_silver_ri_gen(con)
     crear_silver_arista(con)
+    crear_silver_complejo_subunidad(con)
     crear_gold_arista(con)
     crear_arista_archivo(con)
 
