@@ -82,13 +82,14 @@
 
 ## 006 · 2026-12-06 · transform.py
 
-**Estado:** Propuesta
+**Estado:** Aceptada (2026-12-09)
 
-**Contexto:** 13 reguladores son complejos proteicos (p. ej., IHF). En `gold_arista` vienen nombrados con los genes de sus subunidades (p. ej., `ihfA;ihfB`) y son regulador en 404 aristas. Al separarlos salen 26 filas (complejo, gen), y un gen puede estar en varios complejos: rcsB está en 3.
+**Contexto:**
+13 reguladores son complejos proteicos (p. ej., IHF). En `gold_arista` vienen nombrados con los genes de sus subunidades (p. ej., `ihfA;ihfB`) y son regulador en 404 aristas. Al separarlos salen 26 filas (complejo, gen), y un gen puede estar en varios complejos: rcsB está en 3.
+
 La salida vieja (línea base) los nombra como complejo (IHF) y trae 26 aristas más: de los genes de las subunidades al complejo, con efecto `+` y evidencia S. Esas 26 aristas, con su efecto y evidencia, no existen en `gold_arista`; por eso la vieja tiene 7,180 aristas de TFs y `gold_arista`, 7,154.
 
 **Decisión:**
-
 1. **Nombre del nodo.** En `gold_arista`, los 13 complejos que vienen nombrados con los genes de sus subunidades (p. ej., `ihfA;ihfB`) se renombran con el nombre que les da RegulonDB (p. ej., IHF). Un nodo debe llamarse como la proteína que regula, no como una etiqueta hecha con los nombres de sus genes. Así, las 404 aristas donde el complejo es regulador y las 26 nuevas apuntan al mismo nodo, y las 404 coinciden con la línea base (sin renombrar, saldrían 808 diferencias en la reconciliación).
 
 2. **Aristas nuevas.** Se agregan 26 aristas de los genes de las subunidades al complejo, con efecto activador (`+`), como indica Abasy 2016, "Regulatory complexes". La evidencia es S, igual que en la línea base; no hay fuente escrita que la defina (va en Pierdo).
@@ -97,6 +98,19 @@ La salida vieja (línea base) los nombra como complejo (IHF) y trae 26 aristas m
 
 **Alternativa:**
 - **A. No cambiar nada:** dejar el nombre `ihfA;ihfB` y no agregar las 26 aristas. Descartada: en la reconciliación saldrían 808 diferencias por el nombre (404 que sobran y 404 que faltan), más las 26 aristas que faltan, y el complejo quedaría sin aristas que lo conecten con los genes de sus subunidades.
+
 - **B. Separar el complejo en sus genes:** que cada gen que codifica una subunidad regule por su cuenta a los blancos del complejo. Descartada: las 404 aristas pasarían a 808, y es biológicamente incorrecto, porque un gen solo no hace esa regulación: la hace el complejo.
 
-**Validación (por revisar al correr):** 13 complejos antes y después de separar; 26 filas (complejo, gen) = 26 aristas nuevas, todas `+` y S; ningún regulador con `;` en `gold_arista`; `gold_arista` = 7,180 aristas (7,154 + 26), cada par `(regulador, regulado)` una sola vez.
+**Gano:** Frente a A, las 404 aristas de los 13 complejos llevan el nombre de RegulonDB, lo que evita 808 diferencias contra la salida vieja. Y las 26 aristas nuevas, de los genes de las subunidades al complejo, hacen que los complejos no queden como nodos sueltos y coincidan con la salida vieja. Frente a B, al no separar los complejos en los genes de sus subunidades, las 404 aristas no se duplican, lo que daría un resultado biológicamente incorrecto.
+
+**Pierdo:** Se crean 26 aristas nuevas: genes subunidades -> complejos que no vienen de RIs de RegulonDB y que su evidencia S se elige sin una fuente escrita (sale de la salida vieja).
+
+**Validación:** 
+- **En `silver_complejo_subunidad`:** los `regulador_id` distintos con `;` en `silver_arista` = los `complejo_name` distintos en `silver_complejo_subunidad`; filas totales = pares distintos `(regulador_id, gen_subunidad)`; 0 filas con `complejo_name` nulo y 0 genes de subunidad mal formados. Si no, `raise ValueError`.
+- **En `gold_arista`:** filas totales = filas de `silver_arista` + filas de `silver_complejo_subunidad`; filas totales = pares distintos `(regulador, regulado)`; 0 filas con regulador nulo y 0 complejos sin renombrar (con `;`). Si no, `raise ValueError`.
+- **Resultados:**
+    - `silver_complejo_subunidad`: 13 = 13 complejos; 26 filas = 26 pares; 0 nulos y 0 mal formados. Prueba: sin el GROUP BY, la de pares truena (808 ≠ 26).
+    - `gold_arista`: 7,180 = 7,154 + 26 = 7,180 pares distintos; 0 nulos y 0 con `;`; TSV de 7,181 líneas (con encabezado).
+    - Contra `silver_arista`, solo cambian `+` (3,236 → 3,262) y S (3,011 → 3,037), +26 cada uno. Sin cambio: `-` 3,412, `+-` 490, `?` 16, W 4,138 y 5 sin evidencia.
+    - Dos corridas con los mismos conteos.
+
