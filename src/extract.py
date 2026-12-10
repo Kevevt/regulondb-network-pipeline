@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 import duckdb
-from config import DB_PATH, RAW_DIR
+from config import DB_PATH, RAW_DIR, VIEJA_DIR
 
 COLUMNAS_SRNA = [
     "srna_id",
@@ -133,6 +133,36 @@ def cargar_tabla(
         params=[nombre_tabla, ruta.name, release, fecha, total_filas],
     )
 
+def cargar_salida_vieja(con, ruta_archivo=VIEJA_DIR,all_varchar=True):
+    vieja_data = Path(ruta_archivo)
+    archivo = vieja_data/"Aristas_Completas_Final_Correx.tsv"
+
+    relacion = con.read_csv(
+    str(archivo),
+    delimiter="\t",
+    header=True,
+    skiprows=1,
+    all_varchar=all_varchar,
+    )
+
+    con.sql("CREATE OR REPLACE TABLE raw_salida_vieja AS SELECT * FROM relacion")
+
+    # Cuenta filas de datos en el archivo (descontando las 2 líneas iniciales)
+    with open(archivo, encoding="utf-8") as f:
+        filas_archivo = sum(1 for linea in f if linea.strip()) - 2
+
+    filas_tabla = con.sql("SELECT COUNT(*) FROM raw_salida_vieja").fetchone()[0]
+
+    # Valida completitud: filas en DuckDB == filas de datos en el TSV
+    if filas_tabla != filas_archivo:
+        raise ValueError(
+            f"Falla de conteo en raw_salida_vieja: "
+            f"{filas_tabla} filas en tabla != {filas_archivo} filas en archivo."
+        )
+
+    print("=== Auditoría: raw_salida_vieja ===")
+    print(f"Filas esperadas (archivo): {filas_archivo}")
+    print(f"Filas cargadas en tabla: {filas_tabla}")
 
 def ejecutar_extraccion(con, data_dir=RAW_DIR):
     """Orquesta la extracción de los 5 archivos del pipeline."""
