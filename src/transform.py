@@ -722,6 +722,77 @@ def crear_arista_archivo(con):
             ) TO '{GOLD_ARISTA_PATH.as_posix()}' (HEADER, DELIMITER '\t');
         """)
 
+def crear_tf_arista(con):
+    """
+    Materializa la tabla tf_arista con 
+    una fila por cada tf-regulado.
+    Incluye: tf, regulado, efecto y evidencia.
+    Recibe los tf desde raw_reguladores y realiza una union tf = regulador de raw_salida_vieja.
+    
+    Valida que:
+    - filas totales = pares distintos (regulador, regulado).
+    """
+
+    con.sql("""
+    CREATE OR REPLACE TABLE tf_arista AS
+    WITH todos_los_nombres AS (
+        SELECT 
+            TRIM("2)regulatorName") AS tf_buscado
+        FROM raw_reguladores
+        WHERE "4)regulatorType" = 'transcriptionFactor'
+
+        UNION ALL
+
+        SELECT
+            TRIM(unnest(string_split("5)geneCodingForRegulator", ';'))) AS tf_buscado
+        FROM raw_reguladores
+        WHERE "4)regulatorType" = 'transcriptionFactor'
+    ),
+    nombres_agrupados AS (
+        SELECT
+            tf_buscado
+        FROM todos_los_nombres
+        WHERE tf_buscado IS NOT NULL AND tf_buscado != '' AND tf_buscado != '-'
+        GROUP BY tf_buscado
+    )
+    SELECT
+        nomb.tf_buscado AS regulador,
+        raw."2)Regulated" AS regulado,
+        raw."3)Effect" AS efecto,
+        raw."4)Evidence" AS evidencia
+    FROM nombres_agrupados nomb
+    INNER JOIN raw_salida_vieja raw ON nomb.tf_buscado = raw."1)Regulator"
+    """)
+
+    # Validez: total filas = pares distintos
+    real = con.sql("""
+        SELECT
+            COUNT(*)
+        FROM tf_arista
+    """).fetchone()[0]
+
+    esperado = con.sql("""
+        WITH pares_distintos AS (
+        SELECT
+            regulador, regulado
+        FROM tf_arista
+        GROUP BY regulador, regulado
+        )
+        SELECT
+            COUNT(*) AS total_filas
+        FROM pares_distintos
+    """).fetchone()[0]
+
+    if real != esperado:
+        raise ValueError(
+            f"Falla de validez en tf_arista: "
+            f"{real} filas totales != {esperado} pares distintos (regulador, regulado)."
+        )  
+
+    print("=== Auditoría: tf_arista ===")
+    print(f"Filas creadas en tf_arista: {real}")
+    print(f"Pares distintos (regulador, regulado) en tf_arista: {esperado}")
+
 
 def ejecutar_transformacion(con):
     """Orquesta la ejecución modular de las tablas Silver."""
@@ -733,6 +804,7 @@ def ejecutar_transformacion(con):
     crear_silver_complejo_subunidad(con)
     crear_gold_arista(con)
     crear_arista_archivo(con)
+    crear_tf_arista(con)
 
 
 if __name__ == "__main__":
