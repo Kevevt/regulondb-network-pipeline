@@ -19,4 +19,3 @@ GOLD_ARISTA_PATH = GOLD_DIR / "gold_arista.tsv"
 RAW_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 GOLD_DIR.mkdir(parents=True, exist_ok=True)
-VIEJA_DIR.mkdir(parents=True, exist_ok=True)
