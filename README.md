@@ -2,9 +2,20 @@
 
 Pipeline en Python y DuckDB que ingesta los datos de regulación transcripcional de *E. coli* K-12 publicados por RegulonDB, para construir a partir de ellos su red de regulación.
 
-**Estado actual:** la etapa de extracción funciona. La transformación (limpieza, llaves y modelo de la red) está en desarrollo.
+**Estado actual:** el pipeline produce `gold_arista`, con 7,180 aristas de factores de transcripción (TFs). Como validación opcional, `reconciliar.py` compara esa salida con la parte de TFs de la salida vieja (7,321 aristas): 7,180 aristas coinciden; 141 son aristas de factor sigma que la vieja trae con el nombre rpoN y que el pipeline no incluye; y 30 difieren en efecto (5 de ellas también en evidencia). Cada diferencia tiene un motivo comprobado, en los datos o en el ADR 005, y ninguna queda sin explicar.
 
-<!-- TODO: cuando definas la transformación, di qué produce exactamente (lista de aristas, tablas de nodos y aristas, archivo de grafo, etc.) -->
+Produce el archivo `gold_arista.tsv` (no incluido en el repositorio por licencias de RegulonDB), donde cada fila representa una arista única `(regulador, regulado)` con sus atributos de regulación (7,180 aristas en total):
+
+- **`efecto`:** `+` activador (3,262), `-` represor (3,412), `+-` dual: activa y reprime (490), `?` desconocido (16).
+- **`evidencia`:** `W` débil / *weak* (4,138), `S` fuerte / *strong* (3,037), `sin evidencia` (5).
+
+Ejemplo de filas en `gold_arista.tsv`:
+
+| regulador | regulado | efecto | evidencia |
+| :--- | :--- | :---: | :---: |
+| FlhDC | gltL | + | S |
+| RcsAB | flhC | - | S |
+| IHF | carA | +- | S |
 
 ## Contexto
 
@@ -24,19 +35,17 @@ Pipeline en Python y DuckDB que ingesta los datos de regulación transcripcional
 
 ## Datos de origen
 
-Los archivos no se incluyen en el repositorio. Se descargan de RegulonDB y se colocan en `data/raw/`.
+Los archivos no se incluyen en el repositorio (licencia de RegulonDB). Los usados en esta versión me los entregó el líder del grupo de FreyreLab (Centro de Ciencias Genómicas, UNAM) en un zip y se colocan en `data/raw/`; se ingirieron por primera vez el 28 de octubre de 2026. Para obtener los originales, ver [Fuente de los datos](#fuente-de-los-datos).
 
-<!-- TODO: link exacto de descarga, release y fecha de descarga -->
+| Archivo | Tabla en DuckDB | Release | Fecha de la fuente | Notas |
+|---|---|---|---|---|
+| `OperonSet.tsv` | `raw_operones` | 13.0 | 2024-06-03 | |
+| `RegulatorSet.tsv` | `raw_reguladores` | 13.0 | 2024-06-03 | |
+| `RISet_cropped.txt` | `raw_ri` | no indicado | no indicada | Llegó ya recortado; el criterio no está documentado |
+| `NetworkSigmaGene.tsv` | `raw_sigmas` | no indicado | 2024-01-24 | |
+| `sRNABindingSiteSet.txt` | `raw_srna` | 11.2 | 2023-05-22 | Sin encabezado tabular; columnas definidas en `COLUMNAS_SRNA` |
 
-| Archivo | Tabla en DuckDB | Notas |
-|---|---|---|
-| `OperonSet.tsv` | `raw_operones` | |
-| `RegulatorSet.tsv` | `raw_reguladores` | |
-| `RISet_cropped.txt` | `raw_ri` | Versión recortada del original; ver nota abajo |
-| `NetworkSigmaGene.tsv` | `raw_sigmas` | |
-| `sRNABindingSiteSet.txt` | `raw_srna` | Sin encabezado tabular; columnas definidas en `COLUMNAS_SRNA` |
-
-<!-- TODO: documenta cómo se generó RISet_cropped.txt a partir del original (qué se recortó y por qué). Sin esto, nadie puede reproducir la ingesta. Lo ideal es que sea un script. -->
+Los archivos no son todos del mismo release, y para dos de ellos el encabezado no indica release.
 
 ## Requisitos
 
@@ -68,6 +77,14 @@ Después, coloca los 5 archivos fuente en `data/raw/` y ejecuta desde la raíz d
 ```bash
 python src/extract.py
 python src/transform.py
+```
+
+La salida queda en `gold/gold_arista.tsv`, con las aristas de los TFs; la carpeta `gold/` se crea sola.
+
+**Paso opcional, reconciliación:** compara esa salida con la parte de TFs de la salida vieja. Necesita la salida vieja en `data/script_viejo/Aristas_Completas_Final_Correx.tsv`, que solo se usa para reconciliar y no para correr el pipeline:
+
+```bash
+python src/reconciliar.py
 ```
 
 Para trabajar con notebooks, instala también las dependencias de desarrollo: `pip install -r requirements-dev.txt`.
@@ -134,8 +151,10 @@ regulondb-network-pipeline/
 └── requirements-dev.txt
 ```
 
-`data/` y `notebooks/` están excluidos de Git. <!-- TODO: aclara el motivo (licencia de RegulonDB, tamaño de los archivos o ambos) -->
+`data/` y `notebooks/` están excluidos de Git.
 
 ## Fuente de los datos
 
-Datos de RegulonDB. <!-- TODO: añade la cita que RegulonDB pide en sus términos de uso -->
+Los datos son de RegulonDB y se usan bajo sus [términos de uso](https://regulondb.ccg.unam.mx/manual/aboutUs/terms-conditions). Los archivos originales se pueden descargar de [RegulonDB](https://regulondb.ccg.unam.mx), en el menú *Releases & Downloads*; `RISet_cropped.txt` es una versión recortada que recibí ya hecha. Por la licencia, este repositorio no incluye los datos ni `gold_arista.tsv`, que se deriva de ellos.
+
+**Cita:** Heladia Salgado, Socorro Gama-Castro, et al. *RegulonDB v12.0: a comprehensive resource of transcriptional regulation in E. coli K-12*. Nucleic Acids Research, 2023, gkad1072. https://doi.org/10.1093/nar/gkad1072
