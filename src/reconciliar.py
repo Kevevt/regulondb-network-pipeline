@@ -104,8 +104,167 @@ def crear_tf_arista(con):
     print(f"Filas creadas en tf_arista: {real}")
     print(f"Pares distintos (regulador, regulado) en tf_arista: {esperado}")
 
+def crear_reconciliacion_arista(con):
+    """
+    Materializa la tabla reconciliacion_arista cruzando gold_arista y tf_arista.
+    Clasifica el origen, conserva los atributos de ambos lados y documenta
+    el motivo (con referencia a ADR) para toda diferencia de origen, efecto o evidencia.
+
+    Valida que:
+    - completitud: ambas + solo_vieja == total en tf_arista y ambas + solo_oro == total en gold_arista.
+    - unicidad: filas totales = pares distintos (regulador, regulado).
+    - validez: ninguna diferencia (origen, efecto o evidencia) quede sin motivo explicado.
+    """
+    con.sql("""
+        CREATE OR REPLACE TABLE reconciliacion_arista AS
+        WITH clasificacion AS (
+            SELECT
+                COALESCE(g.regulador, t.regulador) AS regulador,
+                COALESCE(g.regulado, t.regulado) AS regulado,
+                g.efecto AS efecto_oro,
+                t.efecto AS efecto_vieja,
+                g.evidencia AS evidencia_oro,
+                t.evidencia AS evidencia_vieja,
+                CASE
+                    WHEN g.regulador IS NULL THEN 'solo_vieja'
+                    WHEN t.regulador IS NULL THEN 'solo_oro'
+                    ELSE 'ambas'
+                END AS origen
+            FROM gold_arista g
+            FULL OUTER JOIN tf_arista t
+                ON g.regulador = t.regulador
+                AND g.regulado = t.regulado
+        ),
+        sigmas_unicos AS (
+            SELECT DISTINCT
+                "1)sigmaName" AS sigma,
+                "2)regulatedName" AS regulado
+            FROM raw_sigmas
+        )
+        SELECT
+            c.regulador,
+            c.regulado,
+            c.origen,
+            c.efecto_oro,
+            c.efecto_vieja,
+            c.evidencia_oro,
+            c.evidencia_vieja,
+            NULLIF(
+                CONCAT_WS(
+                    ' + ',
+                    CASE
+                        WHEN c.origen = 'solo_vieja' AND s.sigma IS NOT NULL
+                            THEN 'par-sigma-gen'
+                    END,
+                    CASE
+                        WHEN c.origen = 'ambas' AND c.efecto_oro = '?' AND c.efecto_vieja = '-'
+                            THEN 'efecto-oro-interrogacion-vs-negativo (ADR 005)'
+                        WHEN c.origen = 'ambas' AND c.efecto_oro = '+' AND c.efecto_vieja = '+-'
+                            THEN 'efecto-dual-pierde-negativo (ADR 005, Pierdo 1)'
+                    END,
+                    CASE
+                        WHEN c.origen = 'ambas' AND c.evidencia_oro = 'sin evidencia' AND c.evidencia_vieja = 'W'
+                            THEN 'evidencia-w-a-sin-evidencia (ADR 005, Decisión 3)'
+                    END
+                ),
+                ''
+            ) AS motivo
+        FROM clasificacion c
+        LEFT JOIN sigmas_unicos s
+            ON c.regulado = s.regulado
+            AND s.sigma = CASE WHEN c.regulador = 'rpoN' THEN 'sigma54' ELSE c.regulador END
+    """)
+
+    # 1. Completitud: todos los registros de tf_arista y gold_arista están contabilizados
+    ambas, solo_vieja, solo_oro = con.sql("""
+        SELECT
+            COUNT(*) FILTER (WHERE origen = 'ambas'),
+            COUNT(*) FILTER (WHERE origen = 'solo_vieja'),
+            COUNT(*) FILTER (WHERE origen = 'solo_oro')
+        FROM reconciliacion_arista
+    """).fetchone()
+
+    rec_vieja = ambas + solo_vieja
+    rec_oro = ambas + solo_oro
+
+    total_tf_arista, total_gold_arista = con.sql("""
+        SELECT
+            (SELECT COUNT(*) FROM tf_arista),
+            (SELECT COUNT(*) FROM gold_arista)
+    """).fetchone()
+
+    if rec_vieja != total_tf_arista or rec_oro != total_gold_arista:
+        raise ValueError(
+            f"Falla de completitud en reconciliacion_arista: "
+            f"vieja ({rec_vieja} != {total_tf_arista}), "
+            f"oro ({rec_oro} != {total_gold_arista})."
+        )
+
+    # 2. Unicidad: filas totales = pares distintos (regulador, regulado)
+    real = con.sql("SELECT COUNT(*) FROM reconciliacion_arista").fetchone()[0]
+
+    esperado = con.sql("""
+        WITH pares_distintos AS (
+            SELECT regulador, regulado
+            FROM reconciliacion_arista
+            GROUP BY regulador, regulado
+        )
+        SELECT COUNT(*) FROM pares_distintos
+    """).fetchone()[0]
+
+    if real != esperado:
+        raise ValueError(
+            f"Falla de unicidad en reconciliacion_arista: "
+            f"{real} filas totales != {esperado} pares distintos (regulador, regulado)."
+        )
+
+    # 3. Validez: cada diferencia (origen, efecto y evidencia) tiene su motivo explicado
+    condicion_sin_explicar = """
+        (origen != 'ambas' AND motivo IS NULL)
+        OR (origen = 'ambas' AND efecto_oro IS DISTINCT FROM efecto_vieja AND COALESCE(motivo, '') NOT LIKE '%efecto-%')
+        OR (origen = 'ambas' AND evidencia_oro IS DISTINCT FROM evidencia_vieja AND COALESCE(motivo, '') NOT LIKE '%evidencia-%')
+    """
+
+    sin_explicar = con.sql(f"""
+        SELECT COUNT(*)
+        FROM reconciliacion_arista
+        WHERE {condicion_sin_explicar}
+    """).fetchone()[0]
+
+    if sin_explicar != 0:
+        ejemplo = con.sql(f"""
+            SELECT regulador, regulado, origen, efecto_oro, efecto_vieja, evidencia_oro, evidencia_vieja
+            FROM reconciliacion_arista
+            WHERE {condicion_sin_explicar}
+            LIMIT 1
+        """).fetchone()
+
+        raise ValueError(
+            f"Falla de validez en reconciliacion_arista: "
+            f"{sin_explicar} filas con diferencia sin explicar. Ejemplo: {ejemplo}"
+        )
+
+    conteo_motivos = con.sql("""
+        SELECT motivo, COUNT(*) AS total
+        FROM reconciliacion_arista
+        GROUP BY motivo
+        ORDER BY total DESC
+    """).fetchall()
+
+    print("=== Auditoría: reconciliacion_arista ===")
+    print(f"Ambas: {ambas} | Solo vieja: {solo_vieja} | Solo oro: {solo_oro}")
+    print(f"Cuadre tf_arista (ambas + solo_vieja): {rec_vieja} / {total_tf_arista}")
+    print(f"Cuadre gold_arista (ambas + solo_oro): {rec_oro} / {total_gold_arista}")
+    print(f"Diferencias sin explicar: {sin_explicar}")
+    print("Desglose por motivo:")
+    for motivo, total in conteo_motivos:
+        etiqueta = motivo if motivo is not None else "NULL (sin diferencias)"
+        print(f"  - {etiqueta}: {total}")
+
+
 if __name__ == "__main__":
     with duckdb.connect(DB_PATH) as con:
         cargar_salida_vieja(con)
         crear_tf_arista(con)
+        crear_reconciliacion_arista(con)
 
