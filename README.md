@@ -2,7 +2,7 @@
 
 Pipeline en Python y DuckDB que ingesta los datos de regulación transcripcional de *E. coli* K-12 publicados por RegulonDB, para construir a partir de ellos su red de regulación.
 
-**Estado actual:** el pipeline produce `gold_arista`, con 7,180 aristas de factores de transcripción (TFs). Como validación opcional, `reconciliar.py` compara esa salida con la parte de TFs de la salida vieja (7,321 aristas): 7,180 aristas coinciden; 141 son aristas de factor sigma que la vieja trae con el nombre rpoN y que el pipeline no incluye; y 30 difieren en efecto (5 de ellas también en evidencia). Cada diferencia tiene un motivo comprobado, en los datos o en el ADR 005, y ninguna queda sin explicar.
+**Estado actual:** el pipeline produce `gold_arista`, con 7,180 aristas de factores de transcripción (TFs). Como validación opcional, `reconciliar.py` compara esa salida con la parte de TFs de la salida vieja (7,321 aristas): 7,180 aristas coinciden; 141 son aristas de factor sigma que la vieja trae con el nombre rpoN y que el pipeline no incluye; y 30 difieren en efecto (5 de ellas también en evidencia). Cada diferencia tiene un motivo comprobado, en los datos o en el [ADR 005](decisions.md#005--2026-11-27--transformpy), y ninguna queda sin explicar. Detalle en [Reconciliación](#reconciliación).
 
 Produce el archivo `gold_arista.tsv` (no incluido en el repositorio por licencias de RegulonDB), donde cada fila representa una arista única `(regulador, regulado)` con sus atributos de regulación (7,180 aristas en total):
 
@@ -94,11 +94,19 @@ Para trabajar con notebooks, instala también las dependencias de desarrollo: `p
 
 Al terminar, el script imprime la bitácora de cargas:
 
-<!-- TODO: pega aquí la salida real de una corrida -->
-
 ```text
 === Auditoría de Extracción Finalizada ===
+┌─────────────────┬────────────────────────┬─────────┬──────────────┬───────┬────────────────────────────┐
+│      tabla      │        archivo         │ release │ fecha_fuente │ filas │       fecha_ingesta        │
+│     varchar     │        varchar         │ varchar │     date     │ int64 │         timestamp          │
+├─────────────────┼────────────────────────┼─────────┼──────────────┼───────┼────────────────────────────┤
+│ raw_operones    │ OperonSet.tsv          │ 13.0    │ 2024-06-03   │  2613 │ 2026-10-28 12:37:28.011632 │
+│ raw_reguladores │ RegulatorSet.tsv       │ 13.0    │ 2024-06-03   │   287 │ 2026-10-28 12:37:28.03378  │
+│ raw_ri          │ RISet_cropped.txt      │ NULL    │ NULL         │  5281 │ 2026-10-28 12:37:28.06092  │
+│ raw_sigmas      │ NetworkSigmaGene.tsv   │ NULL    │ 2024-01-24   │  2581 │ 2026-10-28 12:37:28.082243 │
+│ raw_srna        │ sRNABindingSiteSet.txt │ 11.2    │ 2023-05-22   │   236 │ 2026-10-28 12:37:28.099225 │
 ```
+Cada corrida agrega 5 filas a `control_cargas` (una por archivo), y `fecha_ingesta` cambia en cada corrida. El resultado de arriba es el de la primera corrida; en las siguientes, la tabla también muestra las anteriores.
 
 ## Decisiones de diseño
 
@@ -154,17 +162,25 @@ Se comparó la salida actual del pipeline (`gold_arista`, **7,180** aristas) con
 | Diferencia | Aristas | Por qué |
 | :--- | :---: | :--- |
 | Pares sigma-gen que la vieja registra bajo `rpoN` (solo en la vieja) | 141 | Esta versión cubre solo factores de transcripción; los factores sigma quedan para la v1.1. |
-| Efecto `+` en la actual y `+-` en la vieja | 14 | La vieja convertía `unknown` en represión; aquí se conserva como `?` (ADR 005, Pierdo 1). |
-| Efecto `?` en la actual y `-` en la vieja | 11 | Mismo motivo (ADR 005). |
-| Efecto `?` contra `-`, y además evidencia `sin evidencia` contra `W` | 5 | Mismo motivo en el efecto; y filas con `-` en ambas columnas de evidencia, que la vieja manda a `W` (ADR 005, Decisión 3). |
+| Efecto `+` en la actual y `+-` en la vieja | 14 | El par trae activación y `unknown`: la actual conserva el efecto conocido (`+`), porque `unknown` no aporta información. La vieja convertía `unknown` en represión y por eso sumaba el `-` (ADR 005, Decisión 2). |
+| Efecto `?` en la actual y `-` en la vieja | 11 | El par trae solo `unknown`: la actual lo deja como `?`, y la vieja lo convertía en represión (ADR 005, Decisión 2). |
+| Efecto `?` contra `-`, y además evidencia `sin evidencia` contra `W` | 5 | Mismo efecto que en la fila anterior. En evidencia, las filas del par traen `-` en ambas columnas: la actual las etiqueta `sin evidencia` y la vieja las manda a `W` (ADR 005, Decisión 3). |
 
 Quedan **0** diferencias sin explicar. El script lo comprueba: se detiene si encuentra una diferencia sin motivo. Las 141 aristas exclusivas de la salida vieja son pares sigma-gen, y las 30 diferencias en las aristas compartidas responden a las reglas documentadas en el [ADR 005](decisions.md#005--2026-11-27--transformpy).
 
 ## Limitaciones conocidas
 
-- La fecha de los encabezados se interpreta como MM/DD/AAAA. <!-- TODO: verifica el formato en los archivos reales -->
+- La fecha de los encabezados se asume como MM/DD/AAAA.
 - Las cargas no van dentro de una transacción: si falla un archivo a mitad de la extracción, los anteriores ya quedaron reemplazados.
-- Solo el archivo de sRNA tiene validación de columnas; los otros 4 se leen con su propio encabezado.
+- El archivo de las RIs (`RISet_cropped.txt`) es una versión recortada que recibí ya hecha y el criterio del recorte no está documentado.
+- `OperonSet.tsv` y `RegulatorSet.tsv` son versión 13.0, `sRNABindingSiteSet.txt` versión 11.2, en `RISet_cropped.txt` y `NetworkSigmaGene.tsv` no se indica.
+- Solo el archivo de sRNA (`sRNABindingSiteSet.txt`) tiene validación de columnas; los otros 4 se leen con su propio encabezado.
+- Se incluyen aristas previas al promotor (para poder reconciliar con la salida vieja), que no existen biológicamente ([ADR 004](decisions.md#004--2026-11-24--transformpy)).
+- Las carpetas `data/` y `gold/` no se suben por la licencia de RegulonDB.
+- Faltan aristas para los sRNA y los sigma, previstos para la v1.1.
+- Las 26 aristas de los genes de las subunidades a los complejos toman su evidencia de la salida vieja, sin fuente escrita ([ADR 006](decisions.md#006--2026-12-06--transformpy)).
+- La evidencia `C` de RegulonDB no se registra: una fila que la mezcla con `S` o `W` cuenta por su `S` o `W`, y una fila solo con `C` detiene la corrida ([ADR 005](decisions.md#005--2026-11-27--transformpy)).
+- No hay pruebas automatizadas (`tests/`): la verificación se hace con las aserciones del pipeline y con la reconciliación; las pruebas están previstas para la v1.1.
 
 ## Estructura
 
@@ -172,16 +188,21 @@ Quedan **0** diferencias sin explicar. El script lo comprueba: se detiene si enc
 regulondb-network-pipeline/
 ├── data/                  # No versionado
 │   ├── raw/               # Archivos fuente de RegulonDB
+│   ├── script_viejo/      # Salida vieja (solo para reconciliar)
 │   └── db/                # regulondb.duckdb
+├── gold/                  # No versionado: gold_arista.tsv
 ├── src/
 │   ├── config.py          # Rutas compartidas (DB_PATH, RAW_DIR)
 │   ├── extract.py         # Extracción a DuckDB y bitácora de cargas
-│   └── transform.py       # Staging, plata, descartes y validaciones
+│   ├── transform.py       # Staging, plata, oro, descartes y validaciones
+│   └── reconciliar.py     # Reconciliación opcional contra la salida vieja
+├── decisions.md           # Registro de decisiones (ADR)
+├── README.md
 ├── requirements.txt
 └── requirements-dev.txt
 ```
 
-`data/` y `notebooks/` están excluidos de Git.
+`data/`, `gold/` y `notebooks/` están excluidos de Git (`data/` y `gold/` por la licencia de RegulonDB).
 
 ## Fuente de los datos
 
