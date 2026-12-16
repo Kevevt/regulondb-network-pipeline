@@ -143,6 +143,22 @@ El detalle de cada decisión (contexto, alternativas, qué se pierde y cómo se 
 
 - **Reglas de complejos proteicos:** renombra los 13 complejos en `gold_arista` con su nombre de RegulonDB (en lugar de sus subunidades separadas por `;`) y agrega las 26 aristas de subunidad a complejo (`+`, con evidencia `S` tomada de la salida vieja, sin fuente escrita), para evitar 808 diferencias en la reconciliación y no dejar los complejos como nodos aislados. ([ADR 006](decisions.md#006--2026-12-06--transformpy))
 
+## Reconciliación
+
+Se comparó la salida actual del pipeline (`gold_arista`, **7,180** aristas) contra la parte de factores de transcripción de la salida vieja (**7,321** aristas):
+
+- **En ambas salidas:** 7,180 aristas (7,150 idénticas en todos sus atributos y 30 que difieren en efecto; 5 de esas 30 también difieren en evidencia).
+- **Solo en la salida vieja:** 141 aristas.
+- **Solo en la salida actual:** 0 aristas.
+
+| Diferencia | Aristas | Por qué |
+| :--- | :---: | :--- |
+| Pares sigma-gen que la vieja registra bajo `rpoN` (solo en la vieja) | 141 | Esta versión cubre solo factores de transcripción; los factores sigma quedan para la v1.1. |
+| Efecto `+` en la actual y `+-` en la vieja | 14 | La vieja convertía `unknown` en represión; aquí se conserva como `?` (ADR 005, Pierdo 1). |
+| Efecto `?` en la actual y `-` en la vieja | 11 | Mismo motivo (ADR 005). |
+| Efecto `?` contra `-`, y además evidencia `sin evidencia` contra `W` | 5 | Mismo motivo en el efecto; y filas con `-` en ambas columnas de evidencia, que la vieja manda a `W` (ADR 005, Decisión 3). |
+
+Quedan **0** diferencias sin explicar. El script lo comprueba: se detiene si encuentra una diferencia sin motivo. Las 141 aristas exclusivas de la salida vieja son pares sigma-gen, y las 30 diferencias en las aristas compartidas responden a las reglas documentadas en el [ADR 005](decisions.md#005--2026-11-27--transformpy).
 
 ## Limitaciones conocidas
 
