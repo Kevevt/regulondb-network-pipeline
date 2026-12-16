@@ -4,7 +4,7 @@ Pipeline en Python y DuckDB que ingesta los datos de regulación transcripcional
 
 **Estado actual:** el pipeline produce `gold_arista`, con 7,180 aristas de factores de transcripción (TFs). Como validación opcional, `reconciliar.py` compara esa salida con la parte de TFs de la salida vieja (7,321 aristas): 7,180 aristas coinciden; 141 son aristas de factor sigma que la vieja trae con el nombre rpoN y que el pipeline no incluye; y 30 difieren en efecto (5 de ellas también en evidencia). Cada diferencia tiene un motivo comprobado, en los datos o en el [ADR 005](decisions.md#005--2026-11-27--transformpy), y ninguna queda sin explicar. Detalle en [Reconciliación](#reconciliación).
 
-Produce el archivo `gold_arista.tsv` (no incluido en el repositorio por licencias de RegulonDB), donde cada fila representa una arista única `(regulador, regulado)` con sus atributos de regulación (7,180 aristas en total):
+Produce el archivo `gold_arista.tsv` (no incluido en el repositorio por licencias de RegulonDB; ver [Fuente de los datos](#fuente-de-los-datos)), donde cada fila representa una arista única `(regulador, regulado)` con sus atributos de regulación (7,180 aristas en total):
 
 - **`efecto`:** `+` activador (3,262), `-` represor (3,412), `+-` dual: activa y reprime (490), `?` desconocido (16).
 - **`evidencia`:** `W` débil / *weak* (4,138), `S` fuerte / *strong* (3,037), `sin evidencia` (5).
@@ -90,9 +90,9 @@ python src/reconciliar.py
 
 Para trabajar con notebooks, instala también las dependencias de desarrollo: `pip install -r requirements-dev.txt`.
 
-### Salida esperada
+### Salida esperada de extract.py
 
-Al terminar, el script imprime la bitácora de cargas:
+Al terminar, `extract.py` imprime la bitácora de cargas:
 
 ```text
 === Auditoría de Extracción Finalizada ===
@@ -112,7 +112,7 @@ Cada corrida agrega 5 filas a `control_cargas` (una por archivo), y `fecha_inges
 
 **DuckDB como almacén local.** Los 5 archivos se van a cruzar con SQL en la etapa de transformación. DuckDB corre dentro del proceso de Python, sin servidor, lee TSV directamente con `read_csv` y está optimizado para consultas analíticas.
 - Frente a SQLite: también es embebida, pero almacena por filas y está pensada para cargas transaccionales, no analíticas. Además, desde Python no ofrece un lector de CSV/TSV integrado como `read_csv`.
-- Frente a pandas: DuckDB persiste los datos en un archivo y permite expresar las transformaciones en SQL.
+- Frente a pandas: el script viejo estaba en pandas, y elegí DuckDB para practicar SQL. Además, DuckDB persiste los datos en un archivo y permite expresar las transformaciones en SQL.
 
 **Rutas ancladas al archivo y definidas en un solo lugar.** Las rutas se construyen a partir de `Path(__file__).resolve()`, así que el script encuentra `data/` sin importar desde dónde se ejecute. `ejecutar_extraccion()` acepta además un `data_dir` opcional, lo que permite apuntar a otra carpeta (por ejemplo, datos de prueba). Los módulos de `src/` no arman sus propias rutas, importan `DB_PATH` y `RAW_DIR` de `config.py`.
 Antes, cada módulo tenía su propia ruta y `transform.py` llegó a apuntar a un archivo `.duckdb` distinto del que llenaba `extract.py`. Con una sola ruta esto ya no sucede.
@@ -206,6 +206,6 @@ regulondb-network-pipeline/
 
 ## Fuente de los datos
 
-Los datos son de RegulonDB y se usan bajo sus [términos de uso](https://regulondb.ccg.unam.mx/manual/aboutUs/terms-conditions). Los archivos originales se pueden descargar de [RegulonDB](https://regulondb.ccg.unam.mx), en el menú *Releases & Downloads*; `RISet_cropped.txt` es una versión recortada que recibí ya hecha. Por la licencia, este repositorio no incluye los datos ni `gold_arista.tsv`, que se deriva de ellos.
+Los datos son de RegulonDB y se usan bajo sus [términos de uso](https://regulondb.ccg.unam.mx/manual/aboutUs/terms-conditions). Los archivos originales se pueden descargar de [RegulonDB](https://regulondb.ccg.unam.mx), en el menú *Releases & Downloads*; `RISet_cropped.txt` es una versión recortada que recibí ya hecha. Por la licencia, este repositorio no incluye esos archivos ni `gold_arista.tsv`, que se deriva de ellos.
 
 **Cita:** Heladia Salgado, Socorro Gama-Castro, et al. *RegulonDB v12.0: a comprehensive resource of transcriptional regulation in E. coli K-12*. Nucleic Acids Research, 2023, gkad1072. https://doi.org/10.1093/nar/gkad1072
