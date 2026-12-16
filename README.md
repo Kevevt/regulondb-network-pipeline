@@ -21,16 +21,17 @@ Ejemplo de filas en `gold_arista.tsv`:
 
 - **RegulonDB** es la base de datos de referencia sobre regulación transcripcional en *E. coli* K-12, curada a partir de literatura experimental. Describe qué reguladores (factores de transcripción, factores sigma, sRNAs) controlan qué genes y operones.
 - **Una red de regulación** representa esas relaciones como un grafo: los nodos son genes y reguladores; las aristas indican quién regula a quién y con qué efecto.
-- **Método:** la construcción de la red seguirá la metodología publicada de Abasy Atlas ([Ibarra-Arellano et al., 2016](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4885605/)).
+- **Método:** la construcción de la red sigue la metodología publicada de Abasy Atlas ([Ibarra-Arellano et al., 2016](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4885605/)).
 
-<!-- TODO: añade 2-3 líneas en tus palabras sobre por qué importa esta red (qué pregunta biológica permite responder). Aquí es donde se nota tu formación como biotecnólogo. -->
+- **Por qué importa:** Esta red de regulación en *E. coli* K-12 responde qué regulador controla a qué gen y con qué efecto: si lo activa, lo reprime, hace ambos o se desconoce. A partir de esas conexiones permite identificar reguladores maestros para entender cómo la bacteria responde y sobrevive a cambios bruscos en su entorno. Además, este mapa sirve como base para modificar u optimizar cepas que produzcan compuestos de interés en biotecnología.
 
 ## Estado del proyecto
 
 | Etapa | Estado | Archivo |
 |---|---|---|
-| Extracción a DuckDB con bitácora de cargas | Funciona | `src/extract.py` |
-| Transformación: capas staging y plata, descartes y validaciones | En desarrollo | `src/transform.py` |
+| Extracción a DuckDB (bronce, `raw_*`) con bitácora de cargas | Funciona | `src/extract.py` |
+| Transformación: capas staging, plata (`silver_*`) y oro (`gold_*`), descartes y validaciones | Funciona | `src/transform.py` |
+| Reconciliación opcional contra la salida vieja | Funciona | `src/reconciliar.py` |
 | Pruebas automatizadas | Pendiente | `tests/` (pendiente) |
 
 ## Datos de origen
@@ -105,8 +106,6 @@ Al terminar, el script imprime la bitácora de cargas:
 - Frente a SQLite: también es embebida, pero almacena por filas y está pensada para cargas transaccionales, no analíticas. Además, desde Python no ofrece un lector de CSV/TSV integrado como `read_csv`.
 - Frente a pandas: DuckDB persiste los datos en un archivo y permite expresar las transformaciones en SQL.
 
-<!-- TODO: ajusta si tus razones reales fueron otras -->
-
 **Rutas ancladas al archivo y definidas en un solo lugar.** Las rutas se construyen a partir de `Path(__file__).resolve()`, así que el script encuentra `data/` sin importar desde dónde se ejecute. `ejecutar_extraccion()` acepta además un `data_dir` opcional, lo que permite apuntar a otra carpeta (por ejemplo, datos de prueba). Los módulos de `src/` no arman sus propias rutas, importan `DB_PATH` y `RAW_DIR` de `config.py`.
 Antes, cada módulo tenía su propia ruta y `transform.py` llegó a apuntar a un archivo `.duckdb` distinto del que llenaba `extract.py`. Con una sola ruta esto ya no sucede.
 
@@ -129,6 +128,21 @@ Antes, cada módulo tenía su propia ruta y `transform.py` llegó a apuntar a un
 **Un gen, un operón.** `silver_gen_operon` tiene una fila por gen, y si un gen se repite la corrida se detiene con `ValueError`. Más adelante, cada interacción regulatoria se va a expandir a los genes de su operón: un gen en dos operones multiplicaría esas aristas sin dar ningún error (*fan-out*). En esta release, los 4,530 genes están cada uno en un solo operón.
 
 **Ningún operón se pierde entre raw y staging.** Se cuentan los operones distintos de `raw_operones` y los de `stg_operones_desanidados`, y si no coinciden la corrida se detiene con `ValueError`. Se compara contra staging y no contra plata porque en plata un operón puede faltar con razón, si todos sus genes se descartaron. En esta release salen 2,613 de los dos lados; el número no está fijo en el código.
+
+El detalle de cada decisión (contexto, alternativas, qué se pierde y cómo se validó) está en [`decisions.md`](decisions.md):
+
+- **Lookup único de reguladores:** prioriza el nombre oficial sobre los sinónimos y conserva un solo `regulador_id` por clave; las claves ambiguas se descartan después, en `stg_ri`, para evitar duplicados en el cruce y asignaciones arbitrarias en la red. ([ADR 001](decisions.md#001--2026-11-18--transformpy))
+
+- **Enriquecimiento auditado de RIs:** cruza `raw_ri` con `silver_reguladores_lookup` y `silver_gen_operon` mediante `LEFT JOIN` en `stg_ri` y asigna un `motivo` a cada fila defectuosa, para evitar que las interacciones inválidas se eliminen en silencio. ([ADR 002](decisions.md#002--2026-11-21--transformpy))
+
+- **Identificador único de RIs:** asigna un ID por fila de `raw_ri` con `CAST(rowid AS VARCHAR)` en `stg_ri`, para que se puedan detectar duplicaciones (*fan-out*) al cruzarla con otras tablas. ([ADR 003](decisions.md#003--2026-11-21--transformpy))
+
+- **Expansión por operón completo:** expande cada RI válida de `silver_ri` a todos los genes de su operón en `silver_ri_gen` —incluidos los previos al promotor—, para poder reconciliar la salida contra el script viejo mediante un cruce por `operon_id` sin depender de la posición del gen, a costa de incluir aristas que no existen biológicamente. ([ADR 004](decisions.md#004--2026-11-24--transformpy))
+
+- **Efecto y evidencia por par:** resume las RIs por par regulador-gen en `silver_arista`, conservando `unknown` como `?` y etiquetando como `sin evidencia` los pares cuyas filas no traen evidencia (`-`), para consolidar cada par en una sola arista y evitar falsas represiones (30 aristas corregidas frente al script viejo). ([ADR 005](decisions.md#005--2026-11-27--transformpy))
+
+- **Reglas de complejos proteicos:** renombra los 13 complejos en `gold_arista` con su nombre de RegulonDB (en lugar de sus subunidades separadas por `;`) y agrega las 26 aristas de subunidad a complejo (`+`, con evidencia `S` tomada de la salida vieja, sin fuente escrita), para evitar 808 diferencias en la reconciliación y no dejar los complejos como nodos aislados. ([ADR 006](decisions.md#006--2026-12-06--transformpy))
+
 
 ## Limitaciones conocidas
 
